@@ -1,0 +1,32 @@
+{
+  "originHash" : "8c7da73c49815fea586a8dfef831dfcf3fe9776fd17ab16c5496bd206956a1de",
+  "pins" : [
+    {
+      "identity" : "scribe",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/SenpaiHunters/Scribe",
+      "state" : {
+        "branch" : "main",
+        "revision" : "da085a454a35fedfef643113701a15d5fbb795a5"
+      }
+    },
+    {
+      "identity" : "subsurface",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mrkai77/Subsurface.git",
+      "state" : {
+        "revision" : "60fdb408562e21d39cf3b0693a85832e49e7c79b"
+      }
+    },
+    {
+      "identity" : "swift-syntax",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftlang/swift-syntax",
+      "state" : {
+        "revision" : "4799286537280063c85a32f09884cfbca301b1a1",
+        "version" : "602.0.0"
+      }
+    }
+  ],
+  "version" : 3
+}
