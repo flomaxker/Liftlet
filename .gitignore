@@ -7,3 +7,9 @@ PLAN.md
 *.zip
 *.xcuserstate
 xcuserdata/
+
+# Only reviewed, app-generated previews belong in the public docs.
+/Docs/*.png
+!/Docs/Icon.png
+!/Docs/Dark.png
+!/Docs/Light.png

@@ -16,23 +16,50 @@ func drawIcon(_ n: Int, _ path: String) throws {
     shadow.shadowBlurRadius = 22
     shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
     shadow.set()
-    color(0.13,0.19,0.65).setFill()
+    color(0.04,0.07,0.23).setFill()
     tile.fill()
     NSGraphicsContext.restoreGraphicsState()
-    NSGradient(colors:[color(0.24,0.16,0.77),color(0.11,0.41,0.98),color(0.14,0.81,0.96)])!.draw(in:tile,angle:65)
-    let mouse = NSBezierPath(roundedRect:NSRect(x:321,y:211,width:382,height:602),xRadius:191,yRadius:200)
-    NSGradient(starting:color(0.81,0.90,1),ending:.white)!.draw(in:mouse,angle:80)
-    for y in [422, 565] {
-        let arrow = NSBezierPath()
-        arrow.move(to:NSPoint(x:410,y:y))
-        arrow.line(to:NSPoint(x:512,y:y+94))
-        arrow.line(to:NSPoint(x:614,y:y))
-        arrow.lineCapStyle = .round
-        arrow.lineJoinStyle = .round
-        arrow.lineWidth = 52
-        color(0.13,0.32,0.89).setStroke()
-        arrow.stroke()
+    let ctx = context.cgContext
+    NSGraphicsContext.saveGraphicsState()
+    tile.addClip()
+    NSGradient(colors: [color(0.19,0.12,0.61), color(0.04,0.066,0.25), color(0.09,0.12,0.41)])!
+        .draw(in: tile, angle: -61)
+    func glow(_ point: CGPoint, _ radius: CGFloat, _ tint: NSColor) {
+        let gradient = NSGradient(starting: tint, ending: tint.withAlphaComponent(0))!
+        gradient.draw(fromCenter: point, radius: 0, toCenter: point, radius: radius, options: [])
     }
+    glow(CGPoint(x: 810,y: 930), 520, color(0.13,0.45,0.98).withAlphaComponent(0.44))
+    let mint = color(0.28,1,0.85)
+    for (x,y) in [(CGFloat(480),CGFloat(600)), (700,730)] {
+        let tip = CGPoint(x: x, y: y)
+        let offset: CGFloat = x == 480 ? -138 : 0
+        let trail = NSBezierPath()
+        trail.move(to: NSPoint(x: 175+offset, y: 112))
+        trail.curve(to: NSPoint(x: x-32, y: y), controlPoint1: NSPoint(x: 355+offset,y: 208),
+                    controlPoint2: NSPoint(x: x-60, y: y-213))
+        trail.line(to: NSPoint(x: x+32, y: y))
+        trail.curve(to: NSPoint(x: 175+offset,y: 112), controlPoint1: NSPoint(x: x+21,y: y-253),
+                    controlPoint2: NSPoint(x: 486+offset,y: 143))
+        trail.close()
+        NSGraphicsContext.saveGraphicsState()
+        trail.addClip()
+        NSGradient(colors: [color(0.06,0.32,0.99).withAlphaComponent(0),color(0.04,0.62,0.81),mint])!
+            .draw(from: NSPoint(x: 298+offset, y: 195), to: tip, options: [.drawsAfterEndingLocation])
+        NSGraphicsContext.restoreGraphicsState()
+        glow(tip, 215, mint.withAlphaComponent(0.42))
+        glow(tip, 95, mint)
+        let r: CGFloat = n <= 32 ? 66 : 53
+        color(0.68,1,0.93).setFill()
+        NSBezierPath(ovalIn: NSRect(x:x-r,y:y-r,width:2*r,height:2*r)).fill()
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    NSGraphicsContext.saveGraphicsState()
+    ctx.addPath(tile.cgPath)
+    ctx.setLineWidth(13)
+    ctx.replacePathWithStrokedPath()
+    ctx.clip()
+    NSGradient(colors:[color(0.51,0.38,1),color(0.11,0.21,0.58),color(0.16,0.12,0.75)])!
+        .draw(in: tile.bounds.insetBy(dx:-10,dy:-10),angle:-72)
     NSGraphicsContext.restoreGraphicsState()
     try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:path))
 }
