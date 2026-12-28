@@ -85,3 +85,81 @@ func sensitivityThreshold(_ setting: Sensitivity) {
     #expect(s.update(pair(0.2), at: 0.09) == false)
     #expect(s.phase == .rejected)
 }
+
+private struct ScrollTrial {
+    var swipe = Swipe()
+    var filter = SwipeScrollFilter()
+
+    mutating func touch(_ fingers: [Finger], _ time: Double) {
+        _ = swipe.update(fingers, at: time)
+        filter.observe(swipe, at: time)
+    }
+
+    mutating func drops(_ time: Double, x: Double = 0, y: Double = 1, began: Bool = false,
+                        momentum: Bool = false, ended: Bool = false) -> Bool {
+        filter.suppress(x: x, y: y, began: began, momentum: momentum, ended: ended, at: time)
+    }
+}
+
+@Test func reserveForwardScrollBeforeTrigger() {
+    var t = ScrollTrial()
+    t.touch([pair(0)[0]], 0)
+    #expect(t.drops(0.005) == false)
+    t.touch(pair(0), 0.01)
+    #expect(t.drops(0.012, began: true) == true)
+    #expect(t.drops(0.013, momentum: true) == false)
+    #expect(t.drops(0.014, y: -1) == false)
+    #expect(t.drops(0.015, x: 2) == false)
+    t.touch(pair(0.04, 0.03), 0.04)
+    #expect(t.swipe.phase == .tracking)
+    #expect(t.drops(0.05) == true)
+    t.touch(pair(0.15), 0.1)
+    #expect(t.swipe.phase == .triggered)
+    #expect(t.drops(0.12) == true)
+}
+
+@Test func releaseScrollForNonSwipes() {
+    for frame in [pair(0.05, 0), pair(-0.02), pair(0, x: 0.04), [pair(0)[1]],
+                  pair(0.02) + [Finger(3, 0, 0)], []] {
+        var t = ScrollTrial()
+        t.touch(pair(0), 0)
+        t.touch(frame, 0.05)
+        #expect(t.drops(0.06) == false)
+        #expect(t.drops(0.07, momentum: true) == false)
+    }
+}
+
+@Test func momentumSurvivesOnlyTheSameSwipe() {
+    var t = ScrollTrial()
+    t.touch(pair(0), 0)
+    t.touch(pair(0.15), 0.1)
+    t.touch([pair(0.17)[0]], 0.12)
+    t.touch([], 0.13)
+    t.touch([], 0.14)
+    #expect(t.drops(0.15) == true)
+    #expect(t.drops(0.2, momentum: true) == true)
+    #expect(t.drops(0.3, momentum: true) == true)
+    var fresh = t
+    fresh.touch([pair(0)[1]], 0.31)
+    #expect(fresh.drops(0.32) == false)
+    #expect(fresh.drops(0.33, momentum: true) == false)
+    var other = t
+    #expect(other.drops(0.31, began: true) == false)
+    #expect(other.drops(0.32, momentum: true) == false)
+    #expect(t.drops(0.4, momentum: true, ended: true) == true)
+    #expect(t.drops(0.42, momentum: true) == false)
+}
+
+@Test func staleFramesCannotKeepBlockingScroll() {
+    var t = ScrollTrial()
+    t.touch(pair(0), 0)
+    #expect(t.drops(0.2) == false)
+    t.touch(pair(0.12), 0.22)
+    #expect(t.drops(0.5) == false)
+    t.touch([], 0.6)
+    #expect(t.drops(0.61, momentum: true) == false)
+    t.touch(pair(0), 1)
+    t.touch(pair(0.12), 1.1)
+    t.touch([], 1.2)
+    #expect(t.drops(1.5, momentum: true) == false)
+}

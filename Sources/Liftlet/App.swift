@@ -2,10 +2,117 @@ import SwiftUI
 import ServiceManagement
 import SwipeCore
 
+enum ScrollStatus: Equatable {
+    case off, needsAccess, waitingForMouse, failed, active
+
+    static func resolve(requested: Bool, trusted: @autoclosure () -> Bool,
+                        connected: Bool, start: () -> Bool) -> Self {
+        guard requested else { return .off }
+        guard connected else { return .waitingForMouse }
+        // The preflight checks event posting, not filtering. Trust a working
+        // scroll tap even if the advisory check is stale or disagrees.
+        if start() { return .active }
+        return trusted() ? .failed : .needsAccess
+    }
+
+    var explanation: String? {
+        switch self {
+        case .off, .active: nil
+        case .needsAccess: "Scroll prevention is off · Permission required"
+        case .waitingForMouse: "Scroll prevention is off · Connect a Magic Mouse"
+        case .failed: "Scroll prevention is off · Filter couldn’t start"
+        }
+    }
+}
+
 @MainActor
 final class SwipeModel: ObservableObject {
     let mouse = Mouse()
     private var swipe = Swipe()
+    private let scrollTap = ScrollTap()
+    weak var settingsWindow: NSWindow?
+    @Published var alwaysOnTop = UserDefaults.standard.object(forKey: "alwaysOnTop") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(alwaysOnTop, forKey: "alwaysOnTop")
+            applyWindowLevel()
+        }
+    }
+
+    func applyWindowLevel() {
+        settingsWindow?.level = alwaysOnTop ? .floating : .normal
+    }
+
+    @Published private(set) var scrollStatus = ScrollStatus.off
+    @Published private(set) var settingsError = false
+    @Published private(set) var retryFailed = false
+    @Published var preventScroll = UserDefaults.standard.bool(forKey: "preventScroll") {
+        didSet {
+            UserDefaults.standard.set(preventScroll, forKey: "preventScroll")
+            refreshScrollFilter()
+        }
+    }
+
+    private var hasScrollAccess: Bool {
+        // On 27.3 AXIsProcessTrusted can also mean access to one app.
+        // Session-wide active taps require event control across applications.
+        if #available(macOS 27.3, *) { return CGPreflightPostEventAccess() }
+        return AXIsProcessTrusted()
+    }
+
+    var permissionInstructions: String {
+        if #available(macOS 27.3, *) {
+            let dutch = Locale.preferredLanguages.first?.hasPrefix("nl") == true
+            let pane = dutch ? "Opheffing systeem- en appbeveiliging" : "System & App Protection Override"
+            return "In “\(pane)”, use + to select Liftlet from Applications. The five warnings describe one broad permission. Liftlet uses it only to filter scrolling. Mission Control works without it."
+        }
+        return "Turn on Liftlet in Privacy & Security → Accessibility. If it’s missing, click + and add Liftlet from Applications."
+    }
+
+    func refreshScrollFilter() {
+        scrollTap.reversed = reversed
+        let status = ScrollStatus.resolve(requested: enabled && preventScroll,
+                                          trusted: hasScrollAccess, connected: connected) {
+            scrollTap.start()
+        }
+        if status != .active { scrollTap.stop() }
+        if status != scrollStatus {
+            scrollStatus = status
+            settingsError = false
+            retryFailed = false
+        }
+    }
+
+    func checkScrollStatus() {
+        // Refresh on permission changes without repeatedly creating a failed tap.
+        guard enabled, preventScroll else { return }
+        switch scrollStatus {
+        case .needsAccess where hasScrollAccess,
+             .failed where !hasScrollAccess,
+             .active where !scrollTap.isRunning:
+            refreshScrollFilter()
+        default: break
+        }
+    }
+
+    func retryScrollFilter() {
+        refreshScrollFilter()
+        retryFailed = scrollStatus == .needsAccess || scrollStatus == .failed
+    }
+
+    func openAccessibilitySettings() {
+        // A permission prompt can be suppressed after the first request.
+        // Go straight to the pane, keeping a pinned window out of its way.
+        settingsWindow?.level = .normal
+        let pane = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+        settingsError = !NSWorkspace.shared.open(pane)
+        if settingsError { applyWindowLevel() }
+    }
+
+    func stop() {
+        scrollTap.stop()
+        mouse.stop()
+    }
+
     @Published var enabled = UserDefaults.standard.bool(forKey: "live") {
         didSet {
             swipe = Swipe(sensitivity)
@@ -53,6 +160,8 @@ final class SwipeModel: ObservableObject {
             guard let self else { return }
             swipe = Swipe(sensitivity)
             self.connected = connected
+            scrollTap.filter = SwipeScrollFilter()
+            refreshScrollFilter()
             status = connected ? "Waiting for a touch" : "Mouse disconnected"
             movement = "Waiting for a pair of fingers"
             excluded = 0
@@ -63,6 +172,8 @@ final class SwipeModel: ObservableObject {
     }
 
     func modeChanged() {
+        scrollTap.filter = SwipeScrollFilter()
+        refreshScrollFilter()
         result = enabled ? "Ready for a swipe" : "Try a swipe to test detection"
         movement = "Waiting for two fingers"
         excluded = 0
@@ -74,6 +185,7 @@ final class SwipeModel: ObservableObject {
         let points = reversed ? fingers.map { Finger($0.id,$0.x,-$0.y) } : fingers
         let wasTracking = swipe.phase == .tracking
         let fired = swipe.update(points, at: now)
+        if scrollStatus == .active { scrollTap.filter.observe(swipe, at: now) }
         excluded = max(excluded, filtered)
         if fired || fingers.isEmpty || now - lastPaint > 0.045 || wasTracking != (swipe.phase == .tracking) {
             lastPaint = now
@@ -117,7 +229,41 @@ struct Panel: View {
             Form {
                 Section {
                     Toggle("Open Mission Control", isOn: $model.enabled)
-                    if !model.enabled {
+                    if model.enabled {
+                        Toggle("Prevent scrolling during swipes", isOn: Binding(
+                            get: { model.scrollStatus == .active },
+                            set: { model.preventScroll = $0 }))
+                            .disabled(model.scrollStatus.explanation != nil)
+                            .id(model.scrollStatus)
+                        if let reason = model.scrollStatus.explanation {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Label(reason, systemImage: "exclamationmark.triangle.fill")
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(.primary, .orange)
+                                if model.scrollStatus == .needsAccess {
+                                    Text(model.permissionInstructions)
+                                        .font(.callout).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if model.settingsError {
+                                        Text("Couldn’t open System Settings. Open it from the Apple menu.")
+                                            .foregroundStyle(.red)
+                                    }
+                                }
+                                if model.retryFailed {
+                                    Text("Still off. If Liftlet is already allowed, quit and reopen it. After an update, you may need to remove its old entry and add this copy from Applications.")
+                                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                                }
+                                HStack {
+                                    if model.scrollStatus == .needsAccess || model.scrollStatus == .failed {
+                                        Button("Open Privacy Settings…") { model.openAccessibilitySettings() }
+                                        Button("Retry") { model.retryScrollFilter() }
+                                    }
+                                    Button("Cancel") { model.preventScroll = false }
+                                        .accessibilityLabel("Cancel scroll prevention setup")
+                                }.buttonStyle(.bordered)
+                            }.padding(.vertical, 3)
+                        }
+                    } else {
                         Label(model.count == 0 ? "Preview · Try a two-finger swipe" : "Detected · \(model.count) " + (model.count == 1 ? "swipe" : "swipes"),
                               systemImage: model.count == 0 ? "hand.draw" : "checkmark.circle.fill")
                             .foregroundStyle(model.count == 0 ? Color.secondary : Color.green)
@@ -139,6 +285,8 @@ struct Panel: View {
                     Text("Both fingers must travel \(model.sensitivity.rawValue)% of the touch surface. Try Light for shorter swipes or Firm to prevent accidental triggers.")
                 }
                 Section {
+                    Toggle("Always on Top", isOn: $model.alwaysOnTop)
+                        .help("Keep Liftlet Settings above ordinary windows.")
                     Toggle("Launch at login", isOn: Binding(
                         get: { model.loginStatus == .enabled || model.loginStatus == .requiresApproval },
                         set: { model.setLogin($0) }))
@@ -167,15 +315,16 @@ struct Panel: View {
                 Spacer()
                 Button("Done") { NSApp.keyWindow?.close() }.keyboardShortcut(.defaultAction)
             }.padding(16)
-        }.frame(width: 480, height: 600)
+        }.frame(width: 480, height: 650)
     }
 }
 
 @main @MainActor
-final class Liftlet: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class Liftlet: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let model = SwipeModel()
     private var item: NSStatusItem!
     private var window: NSWindow!
+    private var statusCheck: Task<Void, Never>?
 
     static func main() {
         let app = NSApplication.shared
@@ -188,8 +337,14 @@ final class Liftlet: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window = NSWindow(contentViewController: NSHostingController(rootView: Panel(model: model)))
         window.styleMask = [.titled, .closable]
         window.title = "Liftlet"
+        window.delegate = self
         window.isReleasedWhenClosed = false
-        window.level = .normal
+        window.hidesOnDeactivate = false
+        model.settingsWindow = window
+        model.applyWindowLevel()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(frontAppChanged(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         window.center()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let icon = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
@@ -223,7 +378,15 @@ final class Liftlet: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    @objc private func frontAppChanged(_ notification: Notification) {
+        guard window.isVisible, model.alwaysOnTop, window.level == .normal,
+              let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.bundleIdentifier != "com.apple.systempreferences" else { return }
+        model.applyWindowLevel()
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
+        model.checkScrollStatus()
         menu.removeAllItems()
         func add(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
             let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
@@ -232,6 +395,9 @@ final class Liftlet: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let summary = !model.connected ? "Waiting for Magic Mouse" : (model.enabled ? "Mission Control enabled" : "Preview mode")
         menu.addItem(withTitle: summary, action: nil, keyEquivalent: "")
+        if let reason = model.scrollStatus.explanation {
+            menu.addItem(withTitle: reason, action: nil, keyEquivalent: "")
+        }
         menu.addItem(.separator())
         _ = add("Liftlet Settings…", #selector(show), ",")
         add("Enable swipe", #selector(toggle)).state = model.enabled ? .on : .off
@@ -250,15 +416,52 @@ final class Liftlet: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func toggle() { model.enabled.toggle() }
     func applicationDidBecomeActive(_ notification: Notification) {
+        model.applyWindowLevel()
         model.loginStatus = SMAppService.mainApp.status
+        model.refreshScrollFilter()
     }
+    private func installMainMenu() {
+        let bar = NSMenu()
+        let appMenu = NSMenu(title: "Liftlet")
+        bar.addItem(withTitle: "Liftlet", action: nil, keyEquivalent: "").submenu = appMenu
+        appMenu.addItem(withTitle: "Hide Liftlet", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Liftlet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = NSMenu(title: "File")
+        bar.addItem(withTitle: "File", action: nil, keyEquivalent: "").submenu = file
+        file.addItem(withTitle: "Close Settings", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        NSApp.mainMenu = bar
+    }
+
     @objc func show() {
+        // Keep login launches silent. Only an open Settings window belongs in
+        // the Dock and Command-Tab, including when another app has focus.
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+            installMainMenu()
+        }
+        model.applyWindowLevel()
         model.loginStatus = SMAppService.mainApp.status
+        model.refreshScrollFilter()
+        NSApp.unhide(nil)
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        statusCheck?.cancel()
+        statusCheck = Task { [weak window, weak model] in
+            while window?.isVisible == true {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                model?.checkScrollStatus()
+            }
+        }
     }
+    func windowWillClose(_ notification: Notification) {
+        statusCheck?.cancel()
+        statusCheck = nil
+        NSApp.setActivationPolicy(.accessory)
+    }
+
     @objc func quit() { NSApp.terminate(nil) }
-    func applicationWillTerminate(_ notification: Notification) { model.mouse.stop() }
+    func applicationWillTerminate(_ notification: Notification) { model.stop() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         show()
         return true

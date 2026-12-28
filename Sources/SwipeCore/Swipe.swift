@@ -23,6 +23,7 @@ public struct Swipe {
     public enum Phase: String { case ready, tracking, rejected, triggered }
     public private(set) var phase = Phase.ready
     public private(set) var movement: [Finger] = []
+    fileprivate private(set) var contactCount = 0
     private var start: [Finger] = []
     private var began = 0.0
     public let sensitivity: Sensitivity
@@ -35,6 +36,7 @@ public struct Swipe {
             self = Swipe(sensitivity)
             return false
         }
+        contactCount = contacts.count
         guard phase == .ready || phase == .tracking else { return false }
         if contacts.count == 1 && phase == .ready { return false }
         guard contacts.count == 2, contacts[0].id != contacts[1].id else {
@@ -62,5 +64,78 @@ public struct Swipe {
               movement.allSatisfy({ $0.y > 1.15 * abs($0.x) }) else { return false }
         phase = .triggered
         return true
+    }
+}
+
+// The first scroll can arrive before both fingers reach the trigger distance.
+// Reserve only a plausible swipe, then follow a confirmed swipe through lift-off.
+public struct SwipeScrollFilter {
+    private enum State {
+        case idle, candidate, triggered, released
+    }
+    private var state = State.idle
+    private var lastTouch = -Double.infinity
+    private var lastMomentum = -Double.infinity
+
+    public init() {}
+
+    public mutating func observe(_ swipe: Swipe, at time: Double) {
+        // Release once, even if one finger lingers or several empty frames
+        // arrive. A fresh one-finger touch immediately owns its own scroll.
+        if swipe.contactCount == 0 || (swipe.phase == .triggered && swipe.contactCount != 2) {
+            if state == .triggered {
+                state = .released
+                lastTouch = time
+            } else if state != .released {
+                state = .idle
+            }
+            return
+        }
+        switch swipe.phase {
+        case .ready, .rejected:
+            state = .idle
+        case .tracking:
+            lastTouch = time
+            let a = swipe.movement[0], b = swipe.movement[1]
+            let lead = max(a.y, b.y)
+            // Allow a little skew between fingers at the start. Give ordinary
+            // scrolling back if one finger rests or the pair moves sideways.
+            let aligned = min(a.y, b.y) >= lead * 0.5 - 0.01
+                && min(a.y, b.y) >= -0.005
+                && abs(a.x) <= a.y + 0.015 && abs(b.x) <= b.y + 0.015
+            state = aligned ? .candidate : .idle
+        case .triggered:
+            state = .triggered
+            lastTouch = time
+            lastMomentum = -Double.infinity
+        }
+    }
+
+    // Positive y is physical movement in the configured swipe direction.
+    public mutating func suppress(x: Double, y: Double, began: Bool, momentum: Bool,
+                                  ended: Bool, at time: Double) -> Bool {
+        guard state != .idle else { return false }
+        let age = time - lastTouch
+        guard age >= 0 else { return false }
+        if state == .released {
+            if began || (!momentum && age > 0.05) || age > 3 {
+                state = .idle
+                return false
+            }
+            if momentum {
+                guard age <= 0.15 || time - lastMomentum <= 0.15 else {
+                    state = .idle
+                    return false
+                }
+                lastMomentum = time
+                if ended { state = .idle }
+            }
+        } else if age > 0.15 {
+            // Fail open if touch updates stop without a release.
+            state = .idle
+            return false
+        }
+        if state == .candidate && momentum { return false }
+        return y > 0 && y >= abs(x)
     }
 }

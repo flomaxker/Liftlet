@@ -26,14 +26,20 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>io.github.flomaxker.Liftlet</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
-<key>CFBundleVersion</key><string>5</string>
-<key>CFBundleShortVersionString</key><string>0.5.0</string>
+<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleShortVersionString</key><string>0.6.4</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - "$stage/Liftlet.app"
+# Keep personal signing configuration in this checkout only. Let codesign
+# fail if the selected certificate is unavailable instead of changing identity.
+identity="${LIFTLET_SIGN_IDENTITY:-}"
+if [[ -z "$identity" && -e .git ]]; then
+    identity="$(git config --local --get liftlet.signIdentity)" || [[ $? == 1 ]]
+fi
+codesign --force --sign "${identity:--}" "$stage/Liftlet.app"
 codesign --verify --strict "$stage/Liftlet.app"
 if [[ -e Liftlet.app ]]; then
     mv Liftlet.app ".build/previous-$(basename "$stage").app"

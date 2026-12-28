@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Subsurface
 import SwipeCore
 
@@ -55,5 +55,64 @@ final class Mouse {
         poll = nil
         monitor.stop()
         device = nil
+    }
+}
+
+@MainActor
+final class ScrollTap {
+    private var port: CFMachPort?
+    private var source: CFRunLoopSource?
+    var filter = SwipeScrollFilter()
+    var reversed = false
+
+    var isRunning: Bool {
+        guard let port else { return false }
+        return CFMachPortIsValid(port) && CGEvent.tapIsEnabled(tap: port)
+    }
+
+    func start() -> Bool {
+        if isRunning { return true }
+        stop()
+        // The callback and contact frames share the main run loop. Only
+        // subscribe to scroll events, never keys, clicks or pointer motion.
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: 1 << CGEventType.scrollWheel.rawValue,
+            callback: { _, type, event, context in
+                guard let context else { return Unmanaged.passUnretained(event) }
+                let owner = Unmanaged<ScrollTap>.fromOpaque(context).takeUnretainedValue()
+                let drop = MainActor.assumeIsolated { owner.handle(type, event) }
+                return drop ? nil : Unmanaged.passUnretained(event)
+            }, userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ), let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return false }
+        self.port = tap
+        self.source = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        return isRunning
+    }
+
+    func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            filter = SwipeScrollFilter()
+            if let port { CGEvent.tapEnable(tap: port, enable: true) }
+            return false
+        }
+        guard type == .scrollWheel, let scroll = NSEvent(cgEvent: event),
+              scroll.hasPreciseScrollingDeltas else { return false }
+        let invert = scroll.isDirectionInvertedFromDevice != reversed
+        return filter.suppress(x: scroll.scrollingDeltaX,
+                               y: invert ? -scroll.scrollingDeltaY : scroll.scrollingDeltaY,
+                               began: scroll.phase.contains(.began),
+                               momentum: !scroll.momentumPhase.isEmpty,
+                               ended: scroll.momentumPhase.contains(.ended),
+                               at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func stop() {
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let port { CFMachPortInvalidate(port) }
+        source = nil
+        port = nil
+        filter = SwipeScrollFilter()
     }
 }
