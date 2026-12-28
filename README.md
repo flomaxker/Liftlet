@@ -6,7 +6,12 @@ Swipe up with two fingers on a Magic Mouse to open Mission Control.
 
 I made this little macOS menu bar app because I prefer swiping to double-tapping. It works well on my Mac. Maybe you'll find it useful too.
 
-**New in 0.6.4** · You can keep the window under the pointer still during a swipe, switch back to Liftlet Settings with **⌘ Tab**, and choose whether Settings stays on top.
+**New in 0.7.0** · Watch your fingertips move across the mouse in Settings, choose a light or dark appearance, and pause swipes from the menu bar.
+
+<p align="center">
+  <img src="Docs/Dark.png" width="46%" alt="Liftlet Settings in Dark appearance with mint controls and two glowing fingertip trails">
+  <img src="Docs/Light.png" width="46%" alt="Liftlet Settings in Light appearance with teal controls">
+</p>
 
 ## Build and install
 
@@ -25,7 +30,16 @@ Drag **Liftlet.app** to Applications and open it there. The default build uses a
 
 1. Liftlet starts in preview mode. Rest two fingers on the mouse, then slide both toward the front. The swipe counter should go up.
 2. Turn on **Open Mission Control** and try again. Lift both fingers between swipes.
-3. Click the double chevron in the menu bar to reopen Settings. Try **Light** for shorter swipes or **Firm** if you trigger it accidentally. You can also reverse the direction or enable launch at login.
+3. Click the two curved trails in the menu bar and choose **Liftlet Settings…**. Try **Light** for shorter swipes or **Firm** if you trigger it accidentally. You can also reverse the direction or enable launch at login.
+
+While Settings is open, the glowing dots on the mouse follow up to two fingers. Lift your fingers to see the suggested direction again. **Reverse direction** changes the idle illustration and the gesture. The distance presets are unchanged. You can find the exact percentages under **Diagnostics**.
+
+## Menu bar controls
+
+- **Open Mission Control** switches between live gestures and preview mode.
+- **Pause for 5 Minutes** temporarily stops both the gesture and scroll prevention. Choose **Resume Swipes** to start again sooner. Pausing leaves your saved settings intact.
+- **Prevent Scrolling** toggles the filter when gestures are live. If setup is incomplete, **Set Up Scroll Prevention…** takes you to the relevant controls.
+- **Swipe Distance** lets you choose Light, Normal or Firm without opening Settings.
 
 ## Prevent scrolling during swipes
 
@@ -46,6 +60,7 @@ Check that the Magic Mouse is connected, then click **Retry**. If necessary, qui
 
 ## Settings and shortcuts
 
+- **Appearance** defaults to **Auto**, which follows macOS. Select **Light** or **Dark** to override it just for Liftlet. The app remembers your choice.
 - **Always on Top** keeps Liftlet Settings above ordinary windows by default. Turn it off for normal window ordering. Liftlet steps behind System Settings during permission setup.
 - **⌘ Tab** switches back to Liftlet while Settings is open. Liftlet also appears in the Dock during that time.
 - **⌘ W**, **Done** or the red close button closes Settings and leaves gestures running from the menu bar. **⌘ Q** quits Liftlet when it’s the active app.
@@ -78,7 +93,7 @@ The monitor can see other multitouch devices. Liftlet only uses Magic Mouse cont
 
 ## Tests
 
-Run `swift test --disable-automatic-resolution` for gesture detection, scroll filtering, event routing and permission handling. With a Magic Mouse connected, run `SWIPE_HARDWARE=1 swift test --disable-automatic-resolution` to also test recovery after simulated session and wake notifications.
+Run `swift test --disable-automatic-resolution` for gesture detection, scroll filtering, event routing, permission handling, appearance, fingertip positioning and pause behavior. With a Magic Mouse connected, run `SWIPE_HARDWARE=1 swift test --disable-automatic-resolution` to also test recovery after simulated session and wake notifications.
 
 ## License
 
